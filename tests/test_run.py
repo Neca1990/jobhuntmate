@@ -324,3 +324,17 @@ def test_search_everything_note_counts_what_was_left_out_at_the_last_moment(user
     assert "1 sent now" in note or "1 šaljem sada" in note
     assert "Left out just before sending: 1" in note or "Izostavljeno pred samo slanje: 1" in note
     assert "other 0" not in note and "Ostalih 0" not in note
+
+
+def test_the_european_union_is_not_europe_for_a_country_outside_it():
+    from engine import geo, requirements
+    from engine.models import Job
+    from engine.store import CONFIG, load_json
+    catalog = load_json(CONFIG / "languages.json", {})["languages"]
+    english = {"languages": [{"name": "English", "level": "advanced"}]}
+    eu_only = Job(source="x", url="u", title="QA", company="c", description_text="Candidates must be based in the European Union.")
+    drop, _ = requirements.evaluate(eu_only, english, catalog, {}, geo.ok_places("RS"))
+    assert [d.kind for d in drop] == ["residency"]
+    assert not requirements.evaluate(eu_only, english, catalog, {}, geo.ok_places("HR"))[0]  # an EU member is fine
+    zone = Job(source="x", url="u", title="QA", company="c", description_text="You must be located in European time zones.")
+    assert not requirements.evaluate(zone, english, catalog, {}, geo.ok_places("RS"))[0]

@@ -62,6 +62,8 @@ def ok_places(code: str) -> re.Pattern:
     words = remote_keywords(code)
     if not country(code).get("eu_member"):
         words = [w for w in words if w not in geo()["eu_words"]]
+        # "European time zones" is fine, "based in the European Union" is not
+        return re.compile(rf"\b({_alternatives(words)})\b(?!\s+union)", re.I)
     return re.compile(rf"\b({_alternatives(words)})\b", re.I)
 
 
