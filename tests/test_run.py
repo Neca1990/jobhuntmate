@@ -338,3 +338,11 @@ def test_the_european_union_is_not_europe_for_a_country_outside_it():
     assert not requirements.evaluate(eu_only, english, catalog, {}, geo.ok_places("HR"))[0]  # an EU member is fine
     zone = Job(source="x", url="u", title="QA", company="c", description_text="You must be located in European time zones.")
     assert not requirements.evaluate(zone, english, catalog, {}, geo.ok_places("RS"))[0]
+
+
+def test_a_broken_site_logs_its_http_status_but_not_its_address():
+    import urllib.error
+    from engine.run import error_label
+    assert error_label(urllib.error.HTTPError("https://example.com/x?token=1", 502, "Bad Gateway", {}, None)) == "HTTPError 502"
+    assert error_label(urllib.error.URLError("example.com unreachable")) == "URLError"
+    assert error_label(ValueError("https://example.com")) == "ValueError"

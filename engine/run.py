@@ -104,6 +104,13 @@ def source_due(src: dict, users: list, last: datetime, now: datetime, force: boo
     return now - last >= timedelta(hours=hours) - TOLERANCE
 
 
+def error_label(e: Exception) -> str:
+    """"HTTPError 502": the HTTP status tells a rate limit from a broken site. Never the URL or message, which may
+    name the site or carry a key, since the log is public."""
+    code = getattr(e, "code", None)
+    return type(e).__name__ + (f" {code}" if isinstance(code, int) else "")
+
+
 def site_label(sid: str, shared: dict) -> str:
     """On GitHub the log is public and the sites are not: there a site is only its number in the private list."""
     if not os.environ.get("GITHUB_ACTIONS"):
@@ -153,7 +160,7 @@ def collect(runs: list, shared: dict, gstate: dict, now: datetime, force=False, 
             stats[f"{sid}:blocked"] += 1
             continue
         except Exception as e:  # one broken site must not stop the others
-            print(f"[{site_label(sid, shared)}] error: {type(e).__name__}")
+            print(f"[{site_label(sid, shared)}] error: {error_label(e)}")
             stats[f"{sid}:error"] += 1
             continue
         last_fetch[sid] = now.isoformat()
