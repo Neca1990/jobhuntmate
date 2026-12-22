@@ -9,6 +9,7 @@ import argparse
 import html
 import os
 import time
+import urllib.error
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -110,8 +111,8 @@ def source_due(src: dict, users: list, last: datetime, now: datetime, force: boo
 def error_label(e: Exception) -> str:
     """"HTTPError 502": the HTTP status tells a rate limit from a broken site. Never the URL or message, which may
     name the site or carry a key, since the log is public."""
-    code = getattr(e, "code", None)
-    return type(e).__name__ + (f" {code}" if isinstance(code, int) else "")
+    code = e.code if isinstance(e, urllib.error.HTTPError) else None  # ParseError has a .code too (expat's)
+    return type(e).__name__ + (f" {code}" if code else "")
 
 
 def site_label(sid: str, shared: dict) -> str:
@@ -120,7 +121,6 @@ def site_label(sid: str, shared: dict) -> str:
         return sid
     ids = [s["id"] for s in shared["sources"]["sources"]]
     return f"site {ids.index(sid) + 1}" if sid in ids else "site ?"
-
 
 
 def note_site(gstate: dict, sid: str, now: datetime, error: str = None) -> None:
@@ -132,7 +132,10 @@ def note_site(gstate: dict, sid: str, now: datetime, error: str = None) -> None:
         if down and down.get("alerted"):
             gstate.setdefault("site_recovered", {})[sid] = down
         return
-    e = errors.setdefault(sid, {"count": 0, "since": now.isoformat()})
+    # down again while "works again" still waits for an admin: for them it is the same outage, so it goes on
+    # (already told, same "since"); even one failure counts here, or the last word they got would stay "down"
+    waiting = gstate.get("site_recovered", {}).pop(sid, None)
+    e = errors.setdefault(sid, {**waiting, "count": 0} if waiting else {"count": 0, "since": now.isoformat()})
     e.update(count=e["count"] + 1, last=now.isoformat(), error=error)
 
 
@@ -143,9 +146,10 @@ def site_failures(gstate: dict, shared: dict) -> list:
             for sid, e in sorted((gstate.get("site_errors") or {}).items())]
 
 
-def _local(iso: str, user: dict) -> str:
+def _local(iso: str, run) -> str:
+    """"22.12. 19:00" in the user's zone: the same zone their schedule uses (theirs, else their country's)."""
     try:
-        zone = ZoneInfo((user.get("schedule") or {}).get("timezone") or "Europe/Belgrade")
+        zone = ZoneInfo(run.schedule.get("timezone") or "UTC")
     except Exception:
         zone = timezone.utc
     return datetime.fromisoformat(iso).astimezone(zone).strftime("%d.%m. %H:%M")
@@ -153,25 +157,42 @@ def _local(iso: str, user: dict) -> str:
 
 def site_alerts(runs: list, shared: dict, gstate: dict) -> int:
     """Tells the admins (role "admin") once when a site has failed SITE_DOWN_AFTER visits in a row, and once when it
-    works again. Only them: a site being down is not the other users' business. Returns the notes sent."""
+    works again. Only them: a site being down is not the other users' business. A note counts as given only when it
+    reached at least one admin; otherwise it is tried again next run. Sending never stops the run: the state still
+    has to be saved. Returns the notes sent."""
     names = {s["id"]: s["name"] for s in shared["sources"]["sources"]}
     errors = gstate.get("site_errors") or {}
-    for sid in [sid for sid in errors if sid not in names]:  # a site taken off the list
-        errors.pop(sid)
-    news = []
-    for sid, e in errors.items():
-        if e["count"] >= SITE_DOWN_AFTER and not e.get("alerted"):
-            e["alerted"] = True
-            news.append(("notice.site_down", sid, e))
-    news += [("notice.site_up", sid, e) for sid, e in (gstate.pop("site_recovered", None) or {}).items()]
+    recovered = gstate.get("site_recovered") or {}
+    # a site nobody visits any more (taken off the list, switched off by everyone, no users in its country) would
+    # stay "failing" for ever: forget it. All users count here, not just those in their active hours.
+    wanted = {sid for sid, src in ((s["id"], s) for s in shared["sources"]["sources"])
+              if sid in COLLECTORS and any(r.wants(src) for r in runs)}
+    for book in (errors, recovered):
+        for sid in [sid for sid in book if sid not in wanted]:
+            book.pop(sid)
+    news = [("notice.site_down", sid, e) for sid, e in errors.items()
+            if e["count"] >= SITE_DOWN_AFTER and not e.get("alerted")]
+    news += [("notice.site_up", sid, e) for sid, e in recovered.items()]
+    admins = [r for r in runs if r.user.get("role") == "admin"]
     sent = 0
-    for r in [r for r in runs if r.user.get("role") == "admin"]:
-        for key, sid, e in news:
+    for key, sid, e in news:
+        reached = False
+        for r in admins:
             text = t(r.lang, key, name=html.escape(names.get(sid, sid)), error=html.escape(e.get("error", "")),
-                     count=e["count"], since=_local(e["since"], r.user))
-            for _, channel in channels.for_user(r.user):
-                channel.notify(r.user, text)
-                sent += 1
+                     count=e["count"], since=_local(e["since"], r))
+            for name, channel in channels.for_user(r.user):
+                try:
+                    if channel.notify(r.user, text) is not False:
+                        reached = True
+                        sent += 1
+                except Exception as ex:
+                    print(f"  site alert via {name} failed ({type(ex).__name__})")
+        if reached and key == "notice.site_down":
+            e["alerted"] = True
+        elif reached:
+            recovered.pop(sid)
+    if not recovered:
+        gstate.pop("site_recovered", None)
     return sent
 
 
@@ -252,7 +273,7 @@ def first_look(newcomers: list, others: list, shared: dict, gstate: dict, now: d
         try:
             jobs = COLLECTORS[sid].fetch(src, fetch_context(wanting, shared, gstate, now, True, terms))
         except Exception as e:  # BlockedError too: the next regular search tries again
-            print(f"[{site_label(sid, shared)}] first look: {type(e).__name__}")
+            print(f"[{site_label(sid, shared)}] first look: {error_label(e)}")
             continue
         for job in jobs:
             d = job.to_dict()

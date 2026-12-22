@@ -44,8 +44,9 @@ def send_card(user: dict, card) -> dict:
     return {"chat_id": _chat(user), "message_id": r["result"]["message_id"], "html": card.html}
 
 
-def notify(user: dict, text: str) -> None:
-    _call("sendMessage", {"chat_id": _chat(user), "text": text, "parse_mode": "HTML"})
+def notify(user: dict, text: str) -> bool:
+    """True when Telegram took the message (False e.g. when the user blocked the bot)."""
+    return bool(_call("sendMessage", {"chat_id": _chat(user), "text": text, "parse_mode": "HTML"}).get("ok"))
 
 
 def mark(user: dict, ref: dict, label: str) -> None:

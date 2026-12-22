@@ -378,3 +378,101 @@ def test_only_the_admin_hears_once_that_a_site_is_down_and_once_that_it_works_ag
     engine_run.run(store, now=NOW + timedelta(hours=22), force=True)
     assert notes()[1:] == ["✅ Fake board ponovo radi (nije radio od 05.11. 11:00)."]
     assert store.run["failing"] == []
+
+
+def broken_fake_board(monkeypatch, broken):
+    import urllib.error
+
+    def fetch(src, ctx):
+        if broken["on"]:
+            raise urllib.error.HTTPError("https://fake.example/jobs", 502, "Bad Gateway", {}, None)
+        return []
+    monkeypatch.setitem(engine_run.COLLECTORS, "fake", type("M", (), {"fetch": staticmethod(fetch)}))
+
+
+def test_a_site_alert_that_cannot_be_sent_neither_stops_the_run_nor_gets_lost(user, fake_site, monkeypatch):
+    import urllib.error
+    from datetime import timedelta
+
+    class Down(FakeChannel):
+        def notify(self, user, text):
+            raise urllib.error.URLError("telegram unreachable")
+    tg = Down()
+    monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
+    broken_fake_board(monkeypatch, {"on": True})
+    store = MemoryStore([{**user, "role": "admin"}])
+    for i in range(engine_run.SITE_DOWN_AFTER):
+        engine_run.run(store, now=NOW + timedelta(hours=2 * i), force=True)
+    assert store.run["state"] == "done"  # the state was saved and the run reported as usual
+    assert store.glob["site_errors"]["fake"]["count"] == engine_run.SITE_DOWN_AFTER
+    assert not store.glob["site_errors"]["fake"].get("alerted")  # nobody got it: it is tried again
+    ok = FakeChannel()
+    monkeypatch.setitem(channels.CHANNELS, "telegram", ok)
+    engine_run.run(store, now=NOW + timedelta(hours=8), force=True)
+    assert len([t for _, t in ok.notes if "Fake board" in t]) == 1 and store.glob["site_errors"]["fake"]["alerted"]
+
+
+def test_a_site_nobody_visits_any_more_is_not_failing_for_ever(user, fake_site, monkeypatch):
+    from datetime import timedelta
+    monkeypatch.setitem(channels.CHANNELS, "telegram", FakeChannel())
+    broken_fake_board(monkeypatch, {"on": True})
+    store = MemoryStore([{**user, "role": "admin"}])
+    engine_run.run(store, now=NOW, force=True)
+    assert [f["id"] for f in store.run["failing"]] == ["fake"]
+    store._users[0]["sources_enabled"] = {"fake": False}  # the admin switches it off after the alert
+    engine_run.run(store, now=NOW + timedelta(hours=2), force=True)
+    assert store.run["failing"] == []
+
+
+def test_the_alert_time_is_in_the_admins_own_zone(user, fake_site, monkeypatch):
+    from datetime import timedelta
+    tg = FakeChannel()
+    monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
+    broken_fake_board(monkeypatch, {"on": True})
+    store = MemoryStore([{**user, "role": "admin", "country": "GB", "language": "en"}])  # no zone set: their country's
+    for i in range(engine_run.SITE_DOWN_AFTER):
+        engine_run.run(store, now=NOW + timedelta(hours=2 * i), force=True)
+    assert [t for _, t in tg.notes if "Fake board" in t] == [
+        "⚠️ Fake board has not been working since 05.11. 10:00 (HTTPError 502, 3 times in a row). "
+        "The other sites are searched as usual."]  # 10:00 in London, 11:00 in Belgrade
+
+
+def test_only_an_http_error_shows_a_status():
+    import xml.etree.ElementTree as ET
+    try:
+        ET.fromstring("<html><p></html>")
+    except ET.ParseError as e:
+        assert engine_run.error_label(e) == "ParseError"  # not "ParseError 7", which looks like a status
+
+
+def admin_unreachable_while_it_recovers(user, monkeypatch, failures_after):
+    """Down (the admin is told), works again while the admin can't be reached, then fails `failures_after` times,
+    then works again with the admin back. Returns the notes about the site after the first one."""
+    from datetime import timedelta
+    tg = FakeChannel()
+    monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
+    broken = {"on": True}
+    broken_fake_board(monkeypatch, broken)
+    store = MemoryStore([{**user, "role": "admin"}])
+    hour = iter(range(0, 100, 2))
+    run = lambda: engine_run.run(store, now=NOW + timedelta(hours=next(hour)), force=True)
+    for _ in range(engine_run.SITE_DOWN_AFTER):
+        run()  # down: the admin is told
+    monkeypatch.setitem(channels.CHANNELS, "telegram", type("Off", (FakeChannel,), {"available": lambda s, u: False})())
+    broken["on"] = False
+    run()  # works again, but the admin can't be reached: the note waits
+    broken["on"] = True
+    for _ in range(failures_after):
+        run()
+    monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
+    run()  # still down, admin back
+    broken["on"] = False
+    run()  # works again, admin back
+    return [t for _, t in tg.notes if "Fake board" in t][1:]
+
+
+@pytest.mark.parametrize("failures_after", [1, engine_run.SITE_DOWN_AFTER])
+def test_a_failure_before_works_again_went_out_is_the_same_outage(user, fake_site, monkeypatch, failures_after):
+    # neither a stale "works again" while it is down, nor a second "down", nor silence once it really works
+    assert admin_unreachable_while_it_recovers(user, monkeypatch, failures_after) == [
+        "✅ Fake board ponovo radi (nije radio od 05.11. 11:00)."]
