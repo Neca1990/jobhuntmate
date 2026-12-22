@@ -132,8 +132,10 @@ def note_site(gstate: dict, sid: str, now: datetime, error: str = None) -> None:
         if down and down.get("alerted"):
             gstate.setdefault("site_recovered", {})[sid] = down
         return
-    gstate.get("site_recovered", {}).pop(sid, None)  # down again: a "works again" still waiting would be false
-    e = errors.setdefault(sid, {"count": 0, "since": now.isoformat()})
+    # down again while "works again" still waits for an admin: for them it is the same outage, so it goes on
+    # (already told, same "since"); even one failure counts here, or the last word they got would stay "down"
+    waiting = gstate.get("site_recovered", {}).pop(sid, None)
+    e = errors.setdefault(sid, {**waiting, "count": 0} if waiting else {"count": 0, "since": now.isoformat()})
     e.update(count=e["count"] + 1, last=now.isoformat(), error=error)
 
 

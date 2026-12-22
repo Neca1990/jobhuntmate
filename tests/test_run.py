@@ -445,7 +445,9 @@ def test_only_an_http_error_shows_a_status():
         assert engine_run.error_label(e) == "ParseError"  # not "ParseError 7", which looks like a status
 
 
-def test_a_works_again_note_still_waiting_is_dropped_when_the_site_fails_again(user, fake_site, monkeypatch):
+def admin_unreachable_while_it_recovers(user, monkeypatch, failures_after):
+    """Down (the admin is told), works again while the admin can't be reached, then fails `failures_after` times,
+    then works again with the admin back. Returns the notes about the site after the first one."""
     from datetime import timedelta
     tg = FakeChannel()
     monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
@@ -460,9 +462,17 @@ def test_a_works_again_note_still_waiting_is_dropped_when_the_site_fails_again(u
     broken["on"] = False
     run()  # works again, but the admin can't be reached: the note waits
     broken["on"] = True
-    for _ in range(engine_run.SITE_DOWN_AFTER):
-        run()  # down again before it went out
+    for _ in range(failures_after):
+        run()
     monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
-    run()
-    later = [t for _, t in tg.notes if "Fake board" in t][1:]
-    assert len(later) == 1 and later[0].startswith("⚠️")  # only "down", no stale "works again" after it
+    run()  # still down, admin back
+    broken["on"] = False
+    run()  # works again, admin back
+    return [t for _, t in tg.notes if "Fake board" in t][1:]
+
+
+@pytest.mark.parametrize("failures_after", [1, engine_run.SITE_DOWN_AFTER])
+def test_a_failure_before_works_again_went_out_is_the_same_outage(user, fake_site, monkeypatch, failures_after):
+    # neither a stale "works again" while it is down, nor a second "down", nor silence once it really works
+    assert admin_unreachable_while_it_recovers(user, monkeypatch, failures_after) == [
+        "✅ Fake board ponovo radi (nije radio od 05.11. 11:00)."]
