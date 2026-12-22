@@ -78,8 +78,8 @@ FULL POSTING:
         "notice.search_all_gone": " Left out just before sending: {gone} (taken down since, or the company's own site"
                                   " doesn't take applicants from your country).",
         "notice.search_all_none": "🔎 Searched all postings of the last {days} days: nothing new matches your settings.",
-        "notice.site_down": "⚠️ {name} is not working since {since} ({error}, {count} times in a row). The other sites are searched as usual.",
-        "notice.site_up": "✅ {name} works again (it was down since {since}).",
+        "notice.site_down": "⚠️ {name} has not been working since {since} ({error}, {count} times in a row). The other sites are searched as usual.",
+        "notice.site_up": "✅ {name} works again (down since {since}).",
         "notice.blocked": "⛔ {message}. Skipping it, will try again on schedule.",
     },
     "sr": {
