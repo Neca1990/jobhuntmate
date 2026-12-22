@@ -12,6 +12,8 @@ def families_for(title, taxonomy):
 @pytest.mark.parametrize("title,expected,never", [
     ("Senior QA Automation Engineer", {"qa"}, {"backend", "devops"}),
     ("Manual Tester", {"qa"}, {"software"}),
+    ("SQA Engineer", {"qa"}, {"software", "support"}),  # Software Quality Assurance
+    ("Senior SQA Analyst", {"qa"}, {"data"}),
     ("Senior Backend Engineer (Java)", {"backend"}, {"qa", "frontend"}),
     ("Python Developer", {"backend", "software"}, {"qa"}),
     ("Frontend Developer - React", {"frontend", "software"}, {"backend"}),
