@@ -443,3 +443,26 @@ def test_only_an_http_error_shows_a_status():
         ET.fromstring("<html><p></html>")
     except ET.ParseError as e:
         assert engine_run.error_label(e) == "ParseError"  # not "ParseError 7", which looks like a status
+
+
+def test_a_works_again_note_still_waiting_is_dropped_when_the_site_fails_again(user, fake_site, monkeypatch):
+    from datetime import timedelta
+    tg = FakeChannel()
+    monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
+    broken = {"on": True}
+    broken_fake_board(monkeypatch, broken)
+    store = MemoryStore([{**user, "role": "admin"}])
+    hour = iter(range(0, 100, 2))
+    run = lambda: engine_run.run(store, now=NOW + timedelta(hours=next(hour)), force=True)
+    for _ in range(engine_run.SITE_DOWN_AFTER):
+        run()  # down: the admin is told
+    monkeypatch.setitem(channels.CHANNELS, "telegram", type("Off", (FakeChannel,), {"available": lambda s, u: False})())
+    broken["on"] = False
+    run()  # works again, but the admin can't be reached: the note waits
+    broken["on"] = True
+    for _ in range(engine_run.SITE_DOWN_AFTER):
+        run()  # down again before it went out
+    monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
+    run()
+    later = [t for _, t in tg.notes if "Fake board" in t][1:]
+    assert len(later) == 1 and later[0].startswith("⚠️")  # only "down", no stale "works again" after it

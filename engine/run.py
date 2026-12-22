@@ -123,7 +123,6 @@ def site_label(sid: str, shared: dict) -> str:
     return f"site {ids.index(sid) + 1}" if sid in ids else "site ?"
 
 
-
 def note_site(gstate: dict, sid: str, now: datetime, error: str = None) -> None:
     """Keeps count of each site's failed visits in a row (gstate["site_errors"]). A success clears it; one that ends
     a failure the admin was told about is kept in "site_recovered" until site_alerts says so."""
@@ -133,6 +132,7 @@ def note_site(gstate: dict, sid: str, now: datetime, error: str = None) -> None:
         if down and down.get("alerted"):
             gstate.setdefault("site_recovered", {})[sid] = down
         return
+    gstate.get("site_recovered", {}).pop(sid, None)  # down again: a "works again" still waiting would be false
     e = errors.setdefault(sid, {"count": 0, "since": now.isoformat()})
     e.update(count=e["count"] + 1, last=now.isoformat(), error=error)
 
@@ -192,6 +192,7 @@ def site_alerts(runs: list, shared: dict, gstate: dict) -> int:
     if not recovered:
         gstate.pop("site_recovered", None)
     return sent
+
 
 POOL_TEXT_MAX = 20000  # characters of a posting's text kept in the archive
 
