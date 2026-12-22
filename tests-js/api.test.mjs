@@ -139,6 +139,7 @@ test("the engine reads users and adds postings, without undoing the user's chang
   assert.equal((await call("GET", "/api/engine/users", { headers: { authorization: "Bearer nope" } })).status, 403);
   const { users } = await (await call("GET", "/api/engine/users", { headers: engine })).json();
   assert.equal(users.length, 1);
+  assert.equal(users[0].role, "admin"); // only admins are told that a site stopped working
   const uid = users[0].id;
   await call("PUT", `/api/engine/users/${uid}/applications`, { headers: engine, body: [{ id: "j1", status: "pending", title: "QA" }] });
   await call("PATCH", "/api/applications/j1", { cookie, body: { status: "approved", note: "looks good" } });

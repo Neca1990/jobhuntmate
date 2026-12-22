@@ -78,6 +78,8 @@ FULL POSTING:
         "notice.search_all_gone": " Left out just before sending: {gone} (taken down since, or the company's own site"
                                   " doesn't take applicants from your country).",
         "notice.search_all_none": "🔎 Searched all postings of the last {days} days: nothing new matches your settings.",
+        "notice.site_down": "⚠️ {name} is not working since {since} ({error}, {count} times in a row). The other sites are searched as usual.",
+        "notice.site_up": "✅ {name} works again (it was down since {since}).",
         "notice.blocked": "⛔ {message}. Skipping it, will try again on schedule.",
     },
     "sr": {
@@ -149,6 +151,8 @@ CEO OGLAS:
         "notice.search_all_gone": " Izostavljeno pred samo slanje: {gone} (u međuvremenu skinuti, ili sajt firme ne prima"
                                   " kandidate iz tvoje zemlje).",
         "notice.search_all_none": "🔎 Pretražio sam sve oglase iz poslednjih {days} dana: nema novih koji odgovaraju tvojim podešavanjima.",
+        "notice.site_down": "⚠️ {name} ne radi od {since} ({error}, {count} puta zaredom). Ostali sajtovi se pretražuju normalno.",
+        "notice.site_up": "✅ {name} ponovo radi (nije radio od {since}).",
         "notice.blocked": "⛔ {message}. Preskačem i probaću ponovo po rasporedu.",
     },
 }

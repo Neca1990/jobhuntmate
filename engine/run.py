@@ -6,10 +6,12 @@ each user gets their own matches on their own channels.
 from __future__ import annotations
 
 import argparse
+import html
 import os
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from . import channels, geo, liveness, requirements
 from .cards import job_card, short_location
@@ -37,6 +39,7 @@ from .textutil import parse_date
 EMPLOYER_CHECK_BUDGET = 60  # HTTP calls per run for finding postings on company sites
 FULL_SCAN_MAX_AGE = 100000  # "search all postings": no age limit (days)
 FULL_SCAN_MIN_GAP = 0.25  # hours since the last visit, for sites without a published limit
+SITE_DOWN_AFTER = 3  # failed visits in a row before the admin hears about it; one 502 or 429 often passes
 # application statuses are codes; every screen shows them in the user's language (i18n "status.<code>")
 PENDING, APPROVED, READY, SENT, SKIPPED = "pending", "approved", "ready", "sent", "skipped"
 
@@ -119,6 +122,59 @@ def site_label(sid: str, shared: dict) -> str:
     return f"site {ids.index(sid) + 1}" if sid in ids else "site ?"
 
 
+
+def note_site(gstate: dict, sid: str, now: datetime, error: str = None) -> None:
+    """Keeps count of each site's failed visits in a row (gstate["site_errors"]). A success clears it; one that ends
+    a failure the admin was told about is kept in "site_recovered" until site_alerts says so."""
+    errors = gstate.setdefault("site_errors", {})
+    if error is None:
+        down = errors.pop(sid, None)
+        if down and down.get("alerted"):
+            gstate.setdefault("site_recovered", {})[sid] = down
+        return
+    e = errors.setdefault(sid, {"count": 0, "since": now.isoformat()})
+    e.update(count=e["count"] + 1, last=now.isoformat(), error=error)
+
+
+def site_failures(gstate: dict, shared: dict) -> list:
+    """The sites failing now, for the admin page: name, error, failed visits in a row, since when."""
+    names = {s["id"]: s["name"] for s in shared["sources"]["sources"]}
+    return [{"id": sid, "name": names.get(sid, sid), "error": e.get("error", ""), "count": e["count"], "since": e["since"]}
+            for sid, e in sorted((gstate.get("site_errors") or {}).items())]
+
+
+def _local(iso: str, user: dict) -> str:
+    try:
+        zone = ZoneInfo((user.get("schedule") or {}).get("timezone") or "Europe/Belgrade")
+    except Exception:
+        zone = timezone.utc
+    return datetime.fromisoformat(iso).astimezone(zone).strftime("%d.%m. %H:%M")
+
+
+def site_alerts(runs: list, shared: dict, gstate: dict) -> int:
+    """Tells the admins (role "admin") once when a site has failed SITE_DOWN_AFTER visits in a row, and once when it
+    works again. Only them: a site being down is not the other users' business. Returns the notes sent."""
+    names = {s["id"]: s["name"] for s in shared["sources"]["sources"]}
+    errors = gstate.get("site_errors") or {}
+    for sid in [sid for sid in errors if sid not in names]:  # a site taken off the list
+        errors.pop(sid)
+    news = []
+    for sid, e in errors.items():
+        if e["count"] >= SITE_DOWN_AFTER and not e.get("alerted"):
+            e["alerted"] = True
+            news.append(("notice.site_down", sid, e))
+    news += [("notice.site_up", sid, e) for sid, e in (gstate.pop("site_recovered", None) or {}).items()]
+    sent = 0
+    for r in [r for r in runs if r.user.get("role") == "admin"]:
+        for key, sid, e in news:
+            text = t(r.lang, key, name=html.escape(names.get(sid, sid)), error=html.escape(e.get("error", "")),
+                     count=e["count"], since=_local(e["since"], r.user))
+            for _, channel in channels.for_user(r.user):
+                channel.notify(r.user, text)
+                sent += 1
+    return sent
+
+
 POOL_TEXT_MAX = 20000  # characters of a posting's text kept in the archive
 
 
@@ -161,8 +217,10 @@ def collect(runs: list, shared: dict, gstate: dict, now: datetime, force=False, 
             continue
         except Exception as e:  # one broken site must not stop the others
             print(f"[{site_label(sid, shared)}] error: {error_label(e)}")
+            note_site(gstate, sid, now, error_label(e))
             stats[f"{sid}:error"] += 1
             continue
+        note_site(gstate, sid, now)
         last_fetch[sid] = now.isoformat()
         stats[f"{sid}:fetched"] += len(jobs)
         stats["ats:discovered"] += len(ats.discover(jobs, companies, now))
@@ -480,6 +538,7 @@ def run(store=None, force: bool = False, dry_run: bool = False, now: datetime = 
         r.save()
     if active:
         gstate["last_run"] = now.isoformat()
+        stats["site_alerts"] = site_alerts(runs, shared, gstate)
         store.save_global(gstate)
         store.save_companies(shared["companies"])
         kept = store.pool_cleanup() or {}
@@ -487,6 +546,7 @@ def run(store=None, force: bool = False, dry_run: bool = False, now: datetime = 
             print(f"archive: {kept.get('rows')} postings, {kept.get('size_mb')} MB, kept {kept.get('days')} days")
         store.report({"state": "done", "started_at": now.isoformat(), "finished_at": datetime.now(timezone.utc).isoformat(),
                       "users": len(active), "sent": stats["sent"], "full": full, "summaries": HEALTH.report(),
+                      "failing": site_failures(gstate, shared),
                       "new": sum(v for k, v in stats.items() if k.endswith(":new") and not k.startswith("archive"))})
     print(f"sent {stats['sent']}")
     return stats

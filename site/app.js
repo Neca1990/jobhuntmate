@@ -1629,6 +1629,15 @@ function aiLine(sum) {
   return { text, warn: paused.length > 0 || Boolean(sum.by.none) };
 }
 
+// "Not working: Hacker News – HTTPError 502, 3× in a row since 22.12. 19:00" – sites whose last visits failed
+function failingLine(list) {
+  if (!Array.isArray(list) || !list.length) return null;
+  const when = (iso) => new Date(iso).toLocaleString(lang() === "sr" ? "sr-Latn-RS" : "en-GB",
+    { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return `${t("ad.failing")}: ` + list.map((f) => t("ad.failing_item",
+    { name: f.name, error: f.error, count: f.count, since: when(f.since) })).join(" · ");
+}
+
 async function followRun(box, buttons) {
   clearTimeout(runTimer);
   let run;
@@ -1645,9 +1654,11 @@ async function followRun(box, buttons) {
   } else if (run.state === "done") {
     const took = Math.max(1, Math.round((new Date(run.finished_at) - new Date(run.started_at)) / 60000));
     const ai = aiLine(run.summaries);
+    const failing = failingLine(run.failing);
     box.replaceChildren((run.full ? `${t("ad.full")} – ` : "") +
       t("ad.run_done", { at: clock(run.finished_at), min: took, new: run.new ?? 0, sent: run.sent ?? 0, users: run.users ?? 0 }),
-      ...(ai ? [el("br"), el("span", { class: ai.warn ? "warn" : "muted", text: ai.text })] : []));
+      ...(ai ? [el("br"), el("span", { class: ai.warn ? "warn" : "muted", text: ai.text })] : []),
+      ...(failing ? [el("br"), el("span", { class: "warn", text: failing })] : []));
     box.className = "run-status ok";
   } else if (run.state) {
     box.replaceChildren(t("ad.run_stale"));

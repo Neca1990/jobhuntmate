@@ -346,3 +346,35 @@ def test_a_broken_site_logs_its_http_status_but_not_its_address():
     assert error_label(urllib.error.HTTPError("https://example.com/x?token=1", 502, "Bad Gateway", {}, None)) == "HTTPError 502"
     assert error_label(urllib.error.URLError("example.com unreachable")) == "URLError"
     assert error_label(ValueError("https://example.com")) == "ValueError"
+
+
+def test_only_the_admin_hears_once_that_a_site_is_down_and_once_that_it_works_again(user, berlin_user, fake_site,
+                                                                                       monkeypatch):
+    import urllib.error
+    from datetime import timedelta
+    tg = FakeChannel()
+    monkeypatch.setitem(channels.CHANNELS, "telegram", tg)
+    broken = {"on": True}
+
+    def fetch(src, ctx):
+        if broken["on"]:
+            raise urllib.error.HTTPError("https://fake.example/jobs", 502, "Bad Gateway", {}, None)
+        return []
+    monkeypatch.setitem(engine_run.COLLECTORS, "fake", type("M", (), {"fetch": staticmethod(fetch)}))
+    store = MemoryStore([{**user, "role": "admin"}, berlin_user])
+    notes = lambda: [text for uid, text in tg.notes if "Fake board" in text]
+    for i in range(engine_run.SITE_DOWN_AFTER - 1):  # a failure or two: often passes by itself, nobody is told
+        engine_run.run(store, now=NOW + timedelta(hours=2 * i), force=True)
+    assert notes() == []
+    assert [(f["name"], f["error"], f["count"]) for f in store.run["failing"]] == [
+        ("Fake board", "HTTPError 502", engine_run.SITE_DOWN_AFTER - 1)]  # the admin page shows it already
+    for i in range(engine_run.SITE_DOWN_AFTER - 1, engine_run.SITE_DOWN_AFTER + 2):  # down: told once, not every run
+        engine_run.run(store, now=NOW + timedelta(hours=2 * i), force=True)
+    assert notes() == ["⚠️ Fake board ne radi od 05.11. 11:00 (HTTPError 502, 3 puta zaredom). "
+                       "Ostali sajtovi se pretražuju normalno."]
+    assert {uid for uid, text in tg.notes if "Fake board" in text} == {"u1"}  # the admin only, not the other user
+    broken["on"] = False
+    engine_run.run(store, now=NOW + timedelta(hours=20), force=True)
+    engine_run.run(store, now=NOW + timedelta(hours=22), force=True)
+    assert notes()[1:] == ["✅ Fake board ponovo radi (nije radio od 05.11. 11:00)."]
+    assert store.run["failing"] == []

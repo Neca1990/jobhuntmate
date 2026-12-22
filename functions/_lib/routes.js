@@ -295,8 +295,9 @@ function requireEngine(request, env) {
 on("GET", "/api/engine/users", async ({ request, env, db }) => {
   requireEngine(request, env);
   // only people who accepted the privacy notice (any version: a newer one is asked for on the site, the search goes on)
-  const rows = await db.prepare("SELECT id, settings FROM users WHERE active = 1 AND consent_at != ''").all();
-  return json({ users: rows.results.map((r) => ({ ...parse(r.settings, {}), id: r.id })) });
+  const rows = await db.prepare("SELECT id, role, settings FROM users WHERE active = 1 AND consent_at != ''").all();
+  // the role: only admins hear that a site stopped working
+  return json({ users: rows.results.map((r) => ({ ...parse(r.settings, {}), id: r.id, role: r.role })) });
 });
 
 on("GET", "/api/engine/users/:id/:name", async ({ request, env, db, params }) => {
